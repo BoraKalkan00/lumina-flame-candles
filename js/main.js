@@ -101,10 +101,10 @@ productsEl.innerHTML = PRODUCTS.map(p => `
       ${p.alt ? `<img class="alt" src="${p.alt}" alt="" loading="lazy" aria-hidden="true">` : ''}
     </div>
     <div class="p-body">
-      <div class="p-edition">${p.edition}</div>
+      <div class="p-edition" lang="en">${p.edition}</div>
       <h3 class="p-name">${p.name}</h3>
-      <p class="p-series">${p.series}</p>
-      <p class="p-notes">${p.notes}</p>
+      <p class="p-series" lang="en">${p.series}</p>
+      <p class="p-notes" lang="en">${p.notes}</p>
       <p class="p-vessel">${p.vessel}</p>
       <div class="price">
         <div class="price-row"><span class="price-label">Fiyat:</span><span class="price-x">X TL</span><span class="price-tag">— Özel Teklif</span></div>
@@ -127,19 +127,22 @@ function updateCounts(bump) {
   $$('[data-add]').forEach(b => {
     const inList = quote.some(i => i.id === b.dataset.add);
     b.classList.toggle('added', inList);
-    b.querySelector('span').textContent = inList ? '✓ Listede' : '+ Teklif Listesi';
+    b.querySelector('span').textContent = inList ? '✓ Listede · Çıkar' : '+ Teklif Listesi';
+    b.setAttribute('aria-pressed', inList);
   });
 }
 function addToQuote(id, silent) {
   const item = byId(id); if (!item) return;
   const existing = quote.find(i => i.id === id);
-  if (existing) { if (!silent) toast(item.name + ' zaten teklif listenizde'); return; }
+  if (existing) { removeFromQuote(id); if (!silent) toast(item.name + ' teklif listesinden çıkarıldı'); return; }
   quote.push({ id, qty: id === 'kit' ? 1 : 24 });
   saveQuote(); updateCounts(true); renderQuote();
+  try { syncStudioAdd(); } catch (e) {}
   if (!silent) toast(item.name + ' teklif listesine eklendi');
 }
 function removeFromQuote(id) {
   quote = quote.filter(i => i.id !== id); saveQuote(); updateCounts(); renderQuote();
+  if (typeof syncStudioAdd === 'function') try { syncStudioAdd(); } catch (e) {}
 }
 
 const qList = $('#qList'), qEmpty = $('#qEmpty'), qSuggest = $('#qSuggest');
@@ -153,17 +156,18 @@ function renderQuote() {
       ${thumb}
       <div>
         <div class="q-name">${p.name}</div>
-        <div class="q-meta">${i.id === 'kit' ? p.series : p.series + ' · ' + p.notes}</div>
+        <div class="q-meta" lang="en">${i.id === 'kit' ? p.series : p.series + ' · ' + p.notes}</div>
         <div class="q-price">Fiyat: X TL — Özel Teklif</div>
       </div>
       <div class="q-ctl">
         <div class="qty"><button type="button" data-dec aria-label="Azalt">−</button><input type="number" min="1" value="${i.qty}" aria-label="Adet"><button type="button" data-inc aria-label="Artır">+</button></div>
         <span class="q-unit">${i.id === 'kit' ? 'Set' : 'Adet'}</span>
-        <button type="button" class="q-rm" data-rm>Kaldır</button>
+        <button type="button" class="q-rm" data-rm aria-label="${p.name} ürününü listeden kaldır">✕ Kaldır</button>
       </div>
     </li>`;
   }).join('');
   qEmpty.hidden = quote.length > 0;
+  $('#qClear').hidden = quote.length < 2;
   const missing = [...PRODUCTS, KIT].filter(p => !quote.some(i => i.id === p.id));
   qSuggest.innerHTML = missing.map(p => `<button type="button" data-suggest="${p.id}">+ ${p.name}</button>`).join('');
 }
@@ -171,7 +175,11 @@ qList.addEventListener('click', e => {
   const li = e.target.closest('.q-item'); if (!li) return;
   const item = quote.find(i => i.id === li.dataset.id);
   const step = item.id === 'kit' ? 1 : 6;
-  if (e.target.closest('[data-rm]')) return removeFromQuote(item.id);
+  if (e.target.closest('[data-rm]')) {
+    li.classList.add('out');
+    setTimeout(() => { removeFromQuote(item.id); toast(byId(item.id).name + ' listeden kaldırıldı'); }, 220);
+    return;
+  }
   if (e.target.closest('[data-inc]')) item.qty += step;
   else if (e.target.closest('[data-dec]')) item.qty = Math.max(1, item.qty - step);
   else return;
@@ -182,6 +190,7 @@ qList.addEventListener('change', e => {
   const li = e.target.closest('.q-item'); const item = quote.find(i => i.id === li.dataset.id);
   item.qty = Math.max(1, parseInt(e.target.value, 10) || 1); e.target.value = item.qty; saveQuote();
 });
+$('#qClear').addEventListener('click', () => { quote = []; saveQuote(); updateCounts(); renderQuote(); toast('Teklif listesi temizlendi'); });
 qSuggest.addEventListener('click', e => { const b = e.target.closest('[data-suggest]'); if (b) addToQuote(b.dataset.suggest, true); });
 
 /* ---------- Drawer ---------- */
@@ -436,6 +445,7 @@ function selectCandle(id, first) {
   pyramidEl.innerHTML = p.pyramid.map(([lbl, n]) => `<div class="tier"><small>${lbl}</small><span>${n}</span></div>`).join('');
   $$('.tier', pyramidEl).forEach((el, i) => setTimeout(() => el.classList.add('show'), 80 + i * 140));
   hearth.setProfile(p.profile);
+  if (typeof syncStudioAdd === 'function') syncStudioAdd();
 }
 tabsEl.addEventListener('click', e => { const b = e.target.closest('[data-candle]'); if (b) selectCandle(b.dataset.candle); });
 tabsEl.addEventListener('keydown', e => {
@@ -462,7 +472,8 @@ function bindRange(id, outId, fn, fmt) {
 bindRange('crackle', 'crackleOut', v => hearth.setCrackle(v), v => v + '%');
 bindRange('tone', null, v => hearth.setTone(v));
 bindRange('volume', 'volOut', v => hearth.setVolume(v), v => v + '%');
-$('#studioAdd').addEventListener('click', () => addToQuote(current.id));
+$('#studioAdd').addEventListener('click', () => { addToQuote(current.id); syncStudioAdd(); });
+function syncStudioAdd() { const inList = quote.some(i => i.id === current.id); $('#studioAdd span').textContent = inList ? '✓ Listede — çıkarmak için dokunun' : 'Bu koleksiyonu teklif listesine ekle'; }
 
 /* Visualizer */
 const viz = $('#visualizer'), vctx = viz.getContext('2d'), flameEl = $('.stage-flame');
